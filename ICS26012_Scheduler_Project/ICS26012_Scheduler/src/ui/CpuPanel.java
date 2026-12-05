@@ -3,12 +3,23 @@ package ui;
 import app.SampleData;
 import core.CpuMetrics;
 import core.CpuScheduler;
-import java.awt.*;
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.GridLayout;
+import java.awt.Insets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import javax.swing.*;
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTable;
+import javax.swing.ScrollPaneConstants;
 import javax.swing.table.DefaultTableModel;
 import model.CpuResult;
 import model.Job;
@@ -18,23 +29,35 @@ public class CpuPanel extends JPanel {
     private final CpuScheduler scheduler;
     private final DefaultTableModel inputModel;
     private final JTable inputTable;
-    private final JSpinner countSpinner = new JSpinner(new SpinnerNumberModel(4, 1, 50, 1));
-    private final JTextField quantumField = new JTextField("4", 5);
+    private static final int DEFAULT_COUNT = 4;
+    private final NumberStepper countStepper = new NumberStepper(DEFAULT_COUNT, 1, 50);
+    private static final int DEFAULT_QUANTUM = 4;
+    private final NumberStepper quantumStepper = new NumberStepper(DEFAULT_QUANTUM, 1, 100);
     private final GanttPanel gantt = new GanttPanel();
     private final DefaultTableModel outModel;
-    private final JLabel summary = new JLabel(" ");
+    private final RoundedButton runButton = new RoundedButton("Run", RoundedButton.Kind.PRIMARY);
+    private final StatTile avgWaiting = new StatTile("Avg waiting");
+    private final StatTile avgTurnaround = new StatTile("Avg turnaround");
+    private final StatTile avgResponse = new StatTile("Avg response");
+    private final StatTile utilization = new StatTile("CPU utilization");
+    private final StatTile throughput = new StatTile("Throughput / unit");
+    private final StatTile totalTime = new StatTile("Total time");
 
-    public CpuPanel(CpuScheduler scheduler) {
+    /** onBack is run when the user presses "Back to menu". */
+    public CpuPanel(CpuScheduler scheduler, Runnable onBack) {
         this.scheduler = scheduler;
-        setLayout(new BorderLayout(8, 8));
-        setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        setLayout(new BorderLayout(0, 12));
+        setBackground(Theme.BACKGROUND);
+        setBorder(BorderFactory.createEmptyBorder(14, 18, 16, 18));
 
         String[] inCols = scheduler.usesPriority()
                 ? new String[]{"PID", "Arrival", "Burst", "Priority"}
                 : new String[]{"PID", "Arrival", "Burst"};
         inputModel = new DefaultTableModel(inCols, 0);
-        inputTable = new JTable(inputModel);
-        resizeRows(4);
+        inputTable = Theme.table(new JTable(inputModel));
+        Theme.editable(inputTable);
+        inputTable.setPreferredScrollableViewportSize(new Dimension(220, 90));
+        resizeRows(DEFAULT_COUNT);
 
         String[] outCols = scheduler.usesPriority()
                 ? new String[]{"Process", "Arrival", "Burst", "Priority", "Completion", "Turnaround", "Waiting", "Response"}
@@ -42,39 +65,84 @@ public class CpuPanel extends JPanel {
         outModel = new DefaultTableModel(outCols, 0) {
             @Override public boolean isCellEditable(int r, int c) { return false; }
         };
+        countStepper.onChange(this::resizeRows);
 
-        // ---- controls ----
-        JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
-        top.add(new JLabel("Number of processes:"));
-        top.add(countSpinner);
-        countSpinner.addChangeListener(e -> resizeRows((Integer) countSpinner.getValue()));
-        if (scheduler.usesQuantum()) {
-            top.add(new JLabel("Time quantum:"));
-            top.add(quantumField);
-        }
-        JButton run = new JButton("Run");
-        JButton sample = new JButton("Load Sample Data");
-        JButton reset = new JButton("Reset / Clear");
-        run.addActionListener(e -> run());
-        sample.addActionListener(e -> loadSample());
-        reset.addActionListener(e -> reset());
-        top.add(run);
-        top.add(sample);
-        top.add(reset);
-        add(top, BorderLayout.NORTH);
-
-        // ---- body ----
-        JPanel body = new JPanel(new GridLayout(3, 1, 0, 6));
-        body.add(titled(new JScrollPane(inputTable), "Input (" + scheduler.getName() + ")"));
-        body.add(titled(new JScrollPane(gantt), "Gantt chart"));
-        body.add(titled(new JScrollPane(new JTable(outModel)), "Results per process"));
-        add(body, BorderLayout.CENTER);
-        add(summary, BorderLayout.SOUTH);
+        String kind = scheduler.isPreemptive() ? "Preemptive" : "Non-preemptive";
+        add(Theme.header(scheduler.getName(), "CPU Scheduling  \u00B7  " + kind,
+                Theme.backButton(onBack)), BorderLayout.NORTH);
+        add(buildBody(), BorderLayout.CENTER);
     }
 
-    private JComponent titled(JComponent c, String t) {
-        c.setBorder(BorderFactory.createTitledBorder(t));
-        return c;
+    private JPanel buildBody() {
+        // ---- controls ----
+        JPanel controls = Theme.clear(new GridBagLayout());
+        GridBagConstraints c = new GridBagConstraints();
+        c.anchor = GridBagConstraints.SOUTHWEST;
+        c.insets = new Insets(0, 0, 0, 14);
+        controls.add(Theme.labeled("Number of processes", countStepper), c);
+        if (scheduler.usesQuantum()) {
+            controls.add(Theme.labeled("Time quantum", quantumStepper), c);
+        }
+        c.weightx = 1;
+        c.anchor = GridBagConstraints.SOUTHEAST;
+        c.insets = new Insets(0, 0, 0, 0);
+        controls.add(Theme.actions(runButton, this::run, this::loadSample, this::reset), c);
+
+        // ---- Gantt chart and summary tiles ----
+        JScrollPane ganttScroll = Theme.scroll(gantt);
+        ganttScroll.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER);
+        ganttScroll.setPreferredSize(new Dimension(400, 80));
+        ganttScroll.setMinimumSize(ganttScroll.getPreferredSize()); // never squash the chart
+        JPanel tiles = Theme.clear(new GridLayout(1, 6, 10, 0));
+        tiles.add(avgWaiting);
+        tiles.add(avgTurnaround);
+        tiles.add(avgResponse);
+        tiles.add(utilization);
+        tiles.add(throughput);
+        tiles.add(totalTime);
+
+        // ---- layout ----
+        JPanel body = Theme.clear(new GridBagLayout());
+        GridBagConstraints g = new GridBagConstraints();
+        g.fill = GridBagConstraints.BOTH;
+        g.gridx = 0;
+        g.gridy = 0;
+        g.gridwidth = 2;
+        g.weightx = 1;
+        g.insets = new Insets(0, 0, 10, 0);
+        body.add(new Card(null, controls), g);
+
+        g.gridy = 1;
+        g.gridwidth = 1;
+        g.weightx = 0.3;
+        g.weighty = 1;
+        g.insets = new Insets(0, 0, 10, 12);
+        body.add(new Card("Processes", Theme.scroll(inputTable)), g);
+        g.gridx = 1;
+        g.weightx = 0.7;
+        g.insets = new Insets(0, 0, 10, 0);
+        JTable results = Theme.table(new JTable(outModel));
+        if (scheduler.usesPriority()) {
+            Theme.columnWidths(results, 70, 70, 60, 70, 100, 105, 80, 90);
+        } else {
+            Theme.columnWidths(results, 70, 70, 60, 100, 105, 80, 90);
+        }
+        body.add(new Card("Results", Theme.scroll(results)), g);
+
+        g.gridx = 0;
+        g.gridy = 2;
+        g.gridwidth = 2;
+        g.weighty = 0;
+        body.add(new Card("Gantt Chart", ganttScroll), g);
+        g.gridy = 3;
+        g.insets = new Insets(0, 0, 0, 0);
+        body.add(tiles, g);
+        return body;
+    }
+
+    /** The window makes this the default button while this screen is shown, so Enter runs the algorithm. */
+    public JButton getRunButton() {
+        return runButton;
     }
 
     private void resizeRows(int n) {
@@ -89,7 +157,7 @@ public class CpuPanel extends JPanel {
     }
 
     private void loadSample() {
-        countSpinner.setValue(SampleData.CPU.length);
+        countStepper.setValue(SampleData.CPU.length);
         resizeRows(SampleData.CPU.length);
         for (int i = 0; i < SampleData.CPU.length; i++) {
             int[] r = SampleData.CPU[i];
@@ -98,18 +166,20 @@ public class CpuPanel extends JPanel {
             inputModel.setValueAt(String.valueOf(r[2]), i, 2);
             if (scheduler.usesPriority()) inputModel.setValueAt(String.valueOf(r[3]), i, 3);
         }
-        quantumField.setText(String.valueOf(SampleData.CPU_QUANTUM));
+        quantumStepper.setValue(SampleData.CPU_QUANTUM);
     }
 
     private void reset() {
         if (inputTable.isEditing()) inputTable.getCellEditor().stopCellEditing();
-        countSpinner.setValue(4);
+        countStepper.setValue(DEFAULT_COUNT);
         inputModel.setRowCount(0);
-        resizeRows(4);
-        quantumField.setText("4");
+        resizeRows(DEFAULT_COUNT);
+        quantumStepper.setValue(DEFAULT_QUANTUM);
         outModel.setRowCount(0);
         gantt.setSlices(null);
-        summary.setText(" ");
+        for (StatTile t : new StatTile[]{avgWaiting, avgTurnaround, avgResponse, utilization, throughput, totalTime}) {
+            t.clear();
+        }
     }
 
     private void error(String msg) {
@@ -151,16 +221,7 @@ public class CpuPanel extends JPanel {
     private void run() {
         List<Job> jobs = readJobs();
         if (jobs == null) return;
-        int quantum = 1;
-        if (scheduler.usesQuantum()) {
-            try {
-                quantum = Integer.parseInt(quantumField.getText().trim());
-                if (quantum < 1) throw new NumberFormatException();
-            } catch (NumberFormatException ex) {
-                error("Time quantum must be a whole number of at least 1.");
-                return;
-            }
-        }
+        int quantum = scheduler.usesQuantum() ? quantumStepper.getValue() : 1; // the stepper keeps it 1 to 100
         try {
             List<Job> copies = new ArrayList<>();
             for (Job j : jobs) copies.add(j.copy());
@@ -184,9 +245,11 @@ public class CpuPanel extends JPanel {
                 outModel.addRow(new Object[]{j.label(), j.arrival, j.burst, j.completion, j.turnaround, j.waiting, j.response});
             }
         }
-        summary.setText(String.format(
-                "<html>Avg waiting: <b>%.2f</b> &nbsp; Avg turnaround: <b>%.2f</b> &nbsp; Avg response: <b>%.2f</b> &nbsp; "
-                + "CPU utilization: <b>%.2f%%</b> &nbsp; Throughput: <b>%.4f</b> proc/unit &nbsp; Total time: <b>%d</b></html>",
-                r.avgWaiting, r.avgTurnaround, r.avgResponse, r.utilization, r.throughput, r.totalTime));
+        avgWaiting.setValue(String.format("%.2f", r.avgWaiting));
+        avgTurnaround.setValue(String.format("%.2f", r.avgTurnaround));
+        avgResponse.setValue(String.format("%.2f", r.avgResponse));
+        utilization.setValue(String.format("%.2f%%", r.utilization));
+        throughput.setValue(String.format("%.4f", r.throughput));
+        totalTime.setValue(String.valueOf(r.totalTime));
     }
 }

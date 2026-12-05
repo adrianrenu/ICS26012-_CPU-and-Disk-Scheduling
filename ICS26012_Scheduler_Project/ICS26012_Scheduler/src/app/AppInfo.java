@@ -1,16 +1,16 @@
 package app;
 
-/** Leader: fill this in. It feeds the About screen. */
+/** Group details shown on the About screen. */
 public final class AppInfo {
     private AppInfo() { }
 
     public static final String COURSE = "ICS26012 - Operating Systems";
-    public static final String SECTION = "<Section>";
-    public static final String GROUP_NO = "<Group No.>";
+    public static final String SECTION = "3ITG";
+    public static final String GROUP_NO = "TBA";
     public static final String[] MEMBERS = {
-        "<Member 1> - SJF - <role>",
-        "<Member 2> - Round Robin - <role>",
-        "<Member 3> - LOOK - <role>",
-        "<Member 4> - C-SCAN - <role>"
+        "Carrillo, Adrian Renu B. - SJF - Documentation Lead",
+        "Gurango, Renz Andrew G. - C-SCAN - Testing Lead",
+        "Quimpo, Jose Miguel L. - Round Robin - Leader",
+        "Ramos, Zid Zyron G. - LOOK - Video Lead"
     };
 }
