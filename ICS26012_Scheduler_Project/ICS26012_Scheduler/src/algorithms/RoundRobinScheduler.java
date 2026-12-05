@@ -2,6 +2,7 @@ package algorithms;
 
 import core.CpuScheduler;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Queue;
@@ -31,65 +32,71 @@ public class RoundRobinScheduler implements CpuScheduler {
     public List<GanttSlice> schedule(List<Job> jobs, int quantum) {
         int n = jobs.size();
 
-        // Put the jobs in the order they join the ready queue (insertion sort).
-        Job[] order = new Job[n];
+        int[] remaining = new int[n];
         for (int i = 0; i < n; i++) {
-            Job job = jobs.get(i);
-            int k = i - 1;
-            while (k >= 0 && arrivesBefore(job, order[k])) {
-                order[k + 1] = order[k];
-                k--;
-            }
-            order[k + 1] = job;
+            remaining[i] = jobs.get(i).burst;
         }
 
-        int[] remaining = new int[n];                 // time each job still needs
-        for (int i = 0; i < n; i++) remaining[i] = order[i].burst;
-
-        Queue<Integer> ready = new LinkedList<>();    // indexes into order[]
+        Queue<Integer> readyQueue = new LinkedList<>();
         List<GanttSlice> gantt = new ArrayList<>();
+
         int time = 0;
-        int next = 0;                                 // first job that has not arrived yet
-        int finished = 0;
+        int completed = 0;
 
-        while (finished < n) {
-            next = addArrivals(order, next, time, ready);
+        // Sort processes according to arrival time (same arrival: lower PID first)
+        Integer[] order = new Integer[n];
+        for (int i = 0; i < n; i++) {
+            order[i] = i;
+        }
+        Arrays.sort(order, (a, b) -> {
+            if (jobs.get(a).arrival != jobs.get(b).arrival) {
+                return Integer.compare(jobs.get(a).arrival, jobs.get(b).arrival);
+            }
+            return Integer.compare(jobs.get(a).pid, jobs.get(b).pid);
+        });
 
-            if (ready.isEmpty()) {                    // nobody ready -> idle until next arrival
-                gantt.add(new GanttSlice(GanttSlice.IDLE, time, order[next].arrival));
-                time = order[next].arrival;
+        int next = 0;
+
+        while (completed < n) {
+
+            // Add arrived processes to queue
+            next = addArrived(jobs, order, next, time, readyQueue);
+
+            // If queue is empty, CPU is idle until the next arrival
+            if (readyQueue.isEmpty()) {
+                int nextArrival = jobs.get(order[next]).arrival;
+                gantt.add(new GanttSlice(GanttSlice.IDLE, time, nextArrival));
+                time = nextArrival;
                 continue;
             }
 
-            int i = ready.poll();
-            int run = Math.min(quantum, remaining[i]);
-            gantt.add(new GanttSlice(order[i].pid, time, time + run));
-            time += run;
-            remaining[i] -= run;
+            // Get first process in queue
+            int current = readyQueue.poll();
 
-            // Jobs that arrived during this slice go in line before the job that was just cut off.
-            next = addArrivals(order, next, time, ready);
-            if (remaining[i] > 0) {
-                ready.add(i);
+            // Execute process for one quantum, or less if it finishes
+            int execute = Math.min(quantum, remaining[current]);
+            gantt.add(new GanttSlice(jobs.get(current).pid, time, time + execute));
+            time += execute;
+            remaining[current] -= execute;
+
+            // Add newly arrived processes during execution (they go before the preempted one)
+            next = addArrived(jobs, order, next, time, readyQueue);
+
+            if (remaining[current] == 0) {
+                completed++;
             } else {
-                finished++;
+                readyQueue.add(current);
             }
         }
         return gantt;
     }
 
-    /** Adds every job that has arrived by 'time' to the ready queue; returns the new 'next'. */
-    private int addArrivals(Job[] order, int next, int time, Queue<Integer> ready) {
-        while (next < order.length && order[next].arrival <= time) {
-            ready.add(next);
+    /** Adds every process that has arrived by 'time' to the ready queue; returns the new 'next'. */
+    private int addArrived(List<Job> jobs, Integer[] order, int next, int time, Queue<Integer> readyQueue) {
+        while (next < order.length && jobs.get(order[next]).arrival <= time) {
+            readyQueue.add(order[next]);
             next++;
         }
         return next;
-    }
-
-    /** Earlier arrival goes first; on a tie, lower PID. */
-    private boolean arrivesBefore(Job a, Job b) {
-        if (a.arrival != b.arrival) return a.arrival < b.arrival;
-        return a.pid < b.pid;
     }
 }
