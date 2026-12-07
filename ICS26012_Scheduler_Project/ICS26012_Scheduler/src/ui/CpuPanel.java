@@ -1,7 +1,7 @@
 package ui;
 
-import app.Config;
-import core.Metrics;
+import app.SampleData;
+import core.CpuMetrics;
 import core.CpuScheduler;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
@@ -21,7 +21,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.table.DefaultTableModel;
-import core.Metrics.CpuResult;
+import model.CpuResult;
 import model.Job;
 
 /** One generic screen that works for ANY CpuScheduler (inputs adapt to the algorithm). */
@@ -91,7 +91,10 @@ public class CpuPanel extends JPanel {
         // ---- Gantt chart and summary tiles ----
         JScrollPane ganttScroll = Theme.scroll(gantt);
         ganttScroll.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER);
-        ganttScroll.setPreferredSize(new Dimension(400, 100)); 
+        ganttScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+        // chart height + scrollbar height + border, so the scrollbar never covers the time numbers
+        int scrollBarH = ganttScroll.getHorizontalScrollBar().getPreferredSize().height;
+        ganttScroll.setPreferredSize(new Dimension(400, gantt.getPreferredSize().height + scrollBarH + 4));
         ganttScroll.setMinimumSize(ganttScroll.getPreferredSize()); // never squash the chart
         JPanel tiles = Theme.clear(new GridLayout(1, 6, 10, 0));
         tiles.add(avgWaiting);
@@ -157,16 +160,16 @@ public class CpuPanel extends JPanel {
     }
 
     private void loadSample() {
-        countStepper.setValue(Config.CPU.length);
-        resizeRows(Config.CPU.length);
-        for (int i = 0; i < Config.CPU.length; i++) {
-            int[] r = Config.CPU[i];
+        countStepper.setValue(SampleData.CPU.length);
+        resizeRows(SampleData.CPU.length);
+        for (int i = 0; i < SampleData.CPU.length; i++) {
+            int[] r = SampleData.CPU[i];
             inputModel.setValueAt(String.valueOf(r[0]), i, 0);
             inputModel.setValueAt(String.valueOf(r[1]), i, 1);
             inputModel.setValueAt(String.valueOf(r[2]), i, 2);
             if (scheduler.usesPriority()) inputModel.setValueAt(String.valueOf(r[3]), i, 3);
         }
-        quantumStepper.setValue(Config.CPU_QUANTUM);
+        quantumStepper.setValue(SampleData.CPU_QUANTUM);
     }
 
     private void reset() {
@@ -225,7 +228,7 @@ public class CpuPanel extends JPanel {
         try {
             List<Job> copies = new ArrayList<>();
             for (Job j : jobs) copies.add(j.copy());
-            CpuResult r = Metrics.cpu(jobs, scheduler.schedule(copies, quantum));
+            CpuResult r = CpuMetrics.compute(jobs, scheduler.schedule(copies, quantum));
             show(r);
         } catch (UnsupportedOperationException ex) {
             JOptionPane.showMessageDialog(this, ex.getMessage(), "Not implemented", JOptionPane.INFORMATION_MESSAGE);
