@@ -8,72 +8,109 @@ import model.Direction;
 
 /**
  * C-SCAN (Circular SCAN) disk scheduling.
- * Owner: Renz Andrew G. Gurango
+ * Made by: Renz Andrew G. Gurango
  *
- * The head sweeps in ONE direction only, serving requests as it passes them.
- * It always travels to the physical end of the disk (diskSize-1 going up, 0 going down),
- * even when nothing is left behind it (convention 4.3: SCAN and C-SCAN go to the end).
- * If requests are left behind, it jumps to the opposite end and keeps sweeping
- * in the same direction. The jump counts as head movement and is part of the path.
+ * How it works:
+ *  1. Split the requests into the ones in front of the head and the ones behind it.
+ *  2. Sort both lists in the direction the head is moving.
+ *  3. Serve the ones in front, then go all the way to the end of the disk.
+ *  4. If some requests are behind, jump to the other end of the disk and serve them,
+ *     still moving in the same direction.
  *
- * Returns the head PATH (see core.DiskScheduler); core.DiskMetrics computes the totals.
- * Sanity check: requests 98 183 37 122 14 124 65 67, head 53, N=200, direction UP
- *   -> path 53 65 67 98 122 124 183 199 0 14 37, total movement = 382.
- * Nothing behind: requests 60 80 120, head 53, UP -> path 53 60 80 120 199, total = 146.
+ * This method only returns the path of the head (every cylinder it visits, in order).
+ * DiskMetrics adds up the distances to get the total and the average.
+ *
+ * Example: requests 98 183 37 122 14 124 65 67, head 53, disk 0 to 199, going up
+ *   path = 53 65 67 98 122 124 183 199 0 14 37, total = 382
  */
 public class CScanScheduler implements DiskScheduler {
 
-    @Override public String getName() { return "C-SCAN"; }
-    @Override public boolean usesDirection() { return true; }
+    @Override
+    public String getName() {
+        return "C-SCAN";
+    }
+
+    @Override
+    public boolean usesDirection() {
+        return true;
+    }
 
     @Override
     public List<Integer> schedule(List<Integer> requests, int head, int diskSize, Direction direction) {
-        boolean up = (direction == Direction.TOWARD_MAX);
-        int edge = up ? diskSize - 1 : 0;        // the end the head travels to
-        int otherEdge = up ? 0 : diskSize - 1;   // the end it jumps to
+        boolean goingUp = (direction == Direction.TOWARD_MAX);
+        int lastCylinder = diskSize - 1;
 
-        // Split the requests: the ones on the way (first sweep) and the ones behind
-        // the head (served after the jump). A request exactly at the head goes first.
-        List<Integer> firstSweep = new ArrayList<>();
-        List<Integer> secondSweep = new ArrayList<>();
-        for (int r : requests) {
-            if (up ? r >= head : r <= head) {
-                firstSweep.add(r);
-            } else {
-                secondSweep.add(r);
-            }
-        }
-
-        // Both sweeps move the same way, so both are sorted the same way.
-        // Duplicates end up side by side and are served one after another (0 movement).
-        if (up) {
-            Collections.sort(firstSweep);
-            Collections.sort(secondSweep);
+        // The end the head travels to, and the end it jumps to.
+        int end;
+        int otherEnd;
+        if (goingUp) {
+            end = lastCylinder;
+            otherEnd = 0;
         } else {
-            firstSweep.sort(Collections.reverseOrder());
-            secondSweep.sort(Collections.reverseOrder());
+            end = 0;
+            otherEnd = lastCylinder;
         }
 
-        List<Integer> path = new ArrayList<>();
-        path.add(head);
-        // A request at the head shows up as the head repeated, which DiskMetrics expects.
-        path.addAll(firstSweep);
+        // Step 1: split the requests.
+        // front  = requests the head will pass on its way to the end.
+        // behind = requests the head already passed. They wait for the jump.
+        // A request exactly at the head goes in front, so it is served right away.
+        List<Integer> front = new ArrayList<Integer>();
+        List<Integer> behind = new ArrayList<Integer>();
 
-        int current = path.get(path.size() - 1);
-
-        // Always travel to the physical end of the disk (skip if already there).
-        if (current != edge) {
-            path.add(edge);
-        }
-
-        // Jump to the other end only if requests were left behind, then keep
-        // sweeping the same way. If a request sits right on that end, the jump serves it.
-        if (!secondSweep.isEmpty()) {
-            if (secondSweep.get(0) != otherEdge) {
-                path.add(otherEdge);
+        for (int i = 0; i < requests.size(); i++) {
+            int request = requests.get(i);
+            if (goingUp) {
+                if (request >= head) {
+                    front.add(request);
+                } else {
+                    behind.add(request);
+                }
+            } else {
+                if (request <= head) {
+                    front.add(request);
+                } else {
+                    behind.add(request);
+                }
             }
-            path.addAll(secondSweep);
         }
+
+        // Step 2: sort both lists in the direction the head moves.
+        // Going up: smallest to biggest. Going down: biggest to smallest.
+        Collections.sort(front);
+        Collections.sort(behind);
+        if (!goingUp) {
+            Collections.reverse(front);
+            Collections.reverse(behind);
+        }
+
+        // Step 3: start at the head, serve the front requests, then go to the end.
+        List<Integer> path = new ArrayList<Integer>();
+        path.add(head);
+        int current = head;
+
+        for (int i = 0; i < front.size(); i++) {
+            path.add(front.get(i));
+            current = front.get(i);
+        }
+
+        // Always go to the end of the disk, unless the head is already there.
+        if (current != end) {
+            path.add(end);
+        }
+
+        // Step 4: if requests are left behind, jump to the other end and serve them.
+        // If a request is right on the other end, the jump already reaches it,
+        // so the other end is not added twice.
+        if (behind.size() > 0) {
+            if (behind.get(0) != otherEnd) {
+                path.add(otherEnd);
+            }
+            for (int i = 0; i < behind.size(); i++) {
+                path.add(behind.get(i));
+            }
+        }
+
         return path;
     }
 }
